@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { create } from 'zustand';
-import { ArrowLeft, ClipboardList, BarChart3, ExternalLink, HardDrive, LogOut, ShieldCheck, Trash2, AlertTriangle, Loader2, Check, Globe } from 'lucide-react';
+import { ArrowLeft, BarChart3, ExternalLink, HardDrive, LogOut, ShieldCheck, Trash2, AlertTriangle, Loader2, Check, LayoutGrid } from 'lucide-react';
 import { account, useAccount } from '../../cloud/account/account';
-import { meeFormsUrl, meeSiteUrl } from '../../cloud/account/config';
+import { meeApps } from '../../cloud/account/config';
 import { isDesktop } from '../../desktop';
 import { useStore } from '../../store/store';
 import { Btn, Modal, TextInput, cx } from '../common';
@@ -104,7 +104,7 @@ function Profile() {
       <section className={card} aria-labelledby="mg-details">
         <div className="mb-4 flex flex-wrap items-start justify-between gap-2">
           <div><h2 id="mg-details" className="text-base font-semibold text-slate-900">Your details</h2>
-            <p className="text-sm text-slate-600">The same in MeeBI, MeeForms, MeeSite and every MeeApp. Change them here or in any MeeApp.</p></div>
+            <p className="text-sm text-slate-600">The same in all seven MeeApps: MeeBI, MeeForms, MeeSite, MeeCut, MeePDF, MeeBG and MeeDwell. Change them here or in any MeeApp.</p></div>
           {a.profile === 'shared' && <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-emerald-700 ring-1 ring-emerald-200"><Check aria-hidden className="h-3 w-3" />Shared across MeeApps</span>}
         </div>
         <ProfileFields form={form} />
@@ -119,14 +119,14 @@ function Profile() {
               <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-600 text-white"><BarChart3 aria-hidden className="h-4 w-4" /></span>
               <span className="min-w-0 flex-1"><span className="block text-sm font-semibold text-slate-800">MeeBI</span><span className="block text-xs text-slate-500">You are here</span></span>
             </li>
-            <li><a href={meeFormsUrl()} target="_blank" rel="noopener" className="flex items-center gap-3 rounded-xl p-3 ring-1 ring-slate-200 transition hover:bg-slate-50 hover:ring-violet-200">
-              <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-violet-600 text-white"><ClipboardList aria-hidden className="h-4 w-4" /></span>
-              <span className="min-w-0 flex-1"><span className="block text-sm font-semibold text-slate-800">MeeForms</span><span className="block text-xs text-slate-500">Same sign-in, same profile</span></span>
-              <ExternalLink aria-hidden className="h-4 w-4 text-slate-400" /></a></li>
-            <li><a href={meeSiteUrl()} target="_blank" rel="noopener" className="flex items-center gap-3 rounded-xl p-3 ring-1 ring-slate-200 transition hover:bg-slate-50 hover:ring-emerald-200">
-              <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-600 text-white"><Globe aria-hidden className="h-4 w-4" /></span>
-              <span className="min-w-0 flex-1"><span className="block text-sm font-semibold text-slate-800">MeeSite</span><span className="block text-xs text-slate-500">Your website at name.meeket.in</span></span>
-              <ExternalLink aria-hidden className="h-4 w-4 text-slate-400" /></a></li>
+            {meeApps().filter(a => a.id !== 'meebi').map(a => (
+              <li key={a.id}>{a.soon
+                ? <div className="flex items-center gap-3 rounded-xl p-3 ring-1 ring-slate-200"><span className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-400 text-white"><LayoutGrid aria-hidden className="h-4 w-4" /></span><span className="min-w-0 flex-1"><span className="block text-sm font-semibold text-slate-800">{a.name}</span><span className="block text-xs text-slate-500">Coming soon</span></span></div>
+                : <a href={a.url} target="_blank" rel="noopener" className="flex items-center gap-3 rounded-xl p-3 ring-1 ring-slate-200 transition hover:bg-slate-50 hover:ring-violet-200">
+                  <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-violet-600 text-white"><LayoutGrid aria-hidden className="h-4 w-4" /></span>
+                  <span className="min-w-0 flex-1"><span className="block text-sm font-semibold text-slate-800">{a.name}</span><span className="block text-xs text-slate-500">{a.blurb}</span></span>
+                  <ExternalLink aria-hidden className="h-4 w-4 text-slate-400" /></a>}</li>
+            ))}
           </ul>
         </section>
         <section className={card} aria-labelledby="mg-data">
@@ -138,7 +138,7 @@ function Profile() {
 
       <section className="rounded-2xl border border-red-200 bg-gradient-to-br from-red-50 to-white p-4 sm:p-5" aria-labelledby="mg-delete">
         <h2 id="mg-delete" className="text-base font-semibold text-red-800">Delete MeeGroup account</h2>
-        <p className="mt-1 text-sm text-red-900/80">Deletes your one account for MeeBI, MeeForms, MeeSite and every MeeApp, with everything MeeGroup holds for you. Files in your Google Drive and on this device stay yours.</p>
+        <p className="mt-1 text-sm text-red-900/80">Deletes your one account for every MeeApp, with everything MeeGroup holds for you. Files in your Google Drive and on this device stay yours.</p>
         <Btn variant="danger" className="mt-4" onClick={() => setDeleting(true)}><Trash2 aria-hidden className="h-4 w-4" />Delete MeeGroup account…</Btn>
       </section>
       {deleting && <DeleteDialog email={u.email} onClose={() => setDeleting(false)} />}

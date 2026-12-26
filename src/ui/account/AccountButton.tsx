@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
-import { LogOut, UserRound, Loader2, ClipboardList, Trash2, ChevronDown, Globe } from 'lucide-react';
+import { LogOut, UserRound, Loader2, LayoutGrid, Trash2, ChevronDown } from 'lucide-react';
 import { account, useAccount } from '../../cloud/account/account';
-import { meeFormsUrl, meeSiteUrl } from '../../cloud/account/config';
+import { meeApps } from '../../cloud/account/config';
 import { isDesktop } from '../../desktop';
 import { useStore } from '../../store/store';
 import { Menu, Modal, Btn, cx } from '../common';
@@ -12,7 +12,7 @@ import { openMeeGroupPage } from './MeeGroupPage';
 // desktop app keeps working without an account, as before. The profile itself is its own page: MeeGroupPage.
 
 /** The sign-in button, or the signed-in person's menu. `tone="dark"` for the navy home screen. */
-export function AccountButton({ tone = 'light', className }: { tone?: 'light' | 'dark'; className?: string }) {
+function AccountButtonInner({ tone = 'light', className }: { tone?: 'light' | 'dark'; className?: string }) {
   const a = useAccount();
   useEffect(() => { if (a.error) { useStore.getState().toast(a.error, 'error', undefined, 9000); account.clearError(); } }, [a.error]);
   if (isDesktop()) return null;
@@ -45,8 +45,6 @@ export function AccountButton({ tone = 'light', className }: { tone?: 'light' | 
         { header: u.name || u.email },
         { label: 'MeeGroup profile', icon: <UserRound className="h-4 w-4 text-blue-600" />, onClick: () => openMeeGroupPage() },
         { label: 'Delete MeeGroup account', icon: <Trash2 className="h-4 w-4" />, danger: true, onClick: () => openMeeGroupPage('delete') },
-        { label: 'Open MeeForms', icon: <ClipboardList className="h-4 w-4 text-violet-600" />, onClick: () => window.open(meeFormsUrl(), '_blank', 'noopener') },
-        { label: 'Open MeeSite', icon: <Globe className="h-4 w-4 text-emerald-600" />, onClick: () => window.open(meeSiteUrl(), '_blank', 'noopener') },
         { divider: true },
         { label: 'Sign out', icon: <LogOut className="h-4 w-4" />, onClick: () => signOutWithToast() },
       ]} />
@@ -85,4 +83,28 @@ export function GoogleMark({ className }: { className?: string }) {
       <path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.4-5.7c-2.1 1.4-4.8 2.3-8.5 2.3-6.2 0-11.5-4.1-13.4-9.9l-7.9 6.1C6.6 42.6 14.6 48 24 48z" />
     </svg>
   );
+}
+
+/** All MeeApps in one menu, so a person can jump between them signed in or not. */
+export function MeeAppsMenu({ tone = 'light' }: { tone?: 'light' | 'dark' }) {
+  const dark = tone === 'dark';
+  return (
+    <Menu align="end" trigger={() => (
+      <button type="button" aria-label="Mee apps" title="Mee apps: MeeBI, MeeForms, MeeSite, MeeCut, MeePDF, MeeBG, MeeDwell"
+        className={cx('inline-flex shrink-0 items-center justify-center rounded-full transition-colors focus:outline-none focus-visible:ring-2',
+          dark ? 'h-9 w-9 border border-white/15 bg-white/10 text-white hover:bg-white/20 focus-visible:ring-cyan-300' : 'h-8 w-8 text-slate-600 hover:bg-slate-100 focus-visible:ring-blue-500')}>
+        <LayoutGrid aria-hidden className="h-4 w-4" />
+      </button>
+    )} items={() => [
+      { header: 'Mee apps' },
+      ...meeApps().map(app => app.id === 'meebi'
+        ? { label: 'MeeBI (you are here)', disabled: true }
+        : { label: app.soon ? `${app.name} (coming soon)` : `${app.name}: ${app.blurb}`, onClick: () => window.open(app.url, '_blank', 'noopener') }),
+    ]} />
+  );
+}
+
+export function AccountButton(p: { tone?: 'light' | 'dark'; className?: string }) {
+  if (isDesktop()) return null;
+  return <span className={cx('inline-flex items-center gap-1', p.className)}><MeeAppsMenu tone={p.tone} /><AccountButtonInner tone={p.tone} /></span>;
 }

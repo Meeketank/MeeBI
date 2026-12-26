@@ -561,7 +561,7 @@ ${body}
 ${PAGES.map(p => `          <li><a href="/${p.dir ?? 'features'}/${p.slug}">${esc(p.nav)}</a></li>`).join('\n')}
         </ul>
       </nav>
-      <p>More from Meeket Tank: <a href="https://meeforms.meeket.in/">MeeForms</a> (free form builder) · <a href="https://meesite.meeket.in/">MeeSite</a> (free digital business card)</p>
+      <p>More from Meeket Tank: <a href="https://meeforms.meeket.in/">MeeForms</a> (free form builder) · <a href="https://meesite.meeket.in/">MeeSite</a> (free digital business card) · <a href="https://meevi.meeket.in/">MeeCut</a> (free video editor) · <a href="https://meepdf.meeket.in/">MeePDF</a> (free PDF tools) · <a href="https://meebg.meeket.in/">MeeBG</a> (free background remover) · MeeDwell (coming soon)</p>
       <p>MeeBI by Meeket Tank. Free AI analytics, spreadsheets and business intelligence in one app.</p>
       <p><a href="/about">About MeeBI</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms and Conditions</a></p>
     </div>
@@ -679,7 +679,7 @@ ${list.map(p => `      <li class="card"><a href="/${dir}/${p.slug}"><h2 style="f
   });
 }
 
-export const LEGAL_UPDATED = '16 November 2026';
+export const LEGAL_UPDATED = '26 December 2026';
 const CONTACT = 'https://linkedin.com/in/meeketank';
 
 /**
@@ -717,10 +717,12 @@ export const LEGAL = {
         'When two people save the same workbook at the same moment, MeeBI keeps both: the other version is pinned in the file\'s Drive version history, and if you both changed the same cells, it is also saved as a separate .meebi file in your Drive. People with view-only access, or whose access was removed, cannot save changes to the file.',
         'You can remove MeeBI\'s access at any time from your Google Account (Security, Third-party connections). Collab and work is not available in the desktop app.',
       ]],
-      ['Meeket account (website only)', [
-        'Signing in is optional: MeeBI works fully without an account. When you click Sign in, you sign in with Google to your Meeket account, the same account MeeForms and the other Meeket Tank apps use. It is run with Google Firebase Authentication.',
-        'Your Meeket account keeps only account details: your Google name, email and picture, and the profile details you choose to add (phone, organisation and role). These are stored in Firebase so every Meeket app shows the same details. Workbooks, data, file names and questions you ask are never sent there. Your work stays on this device, or in your own Google Drive if you connect it.',
-        'Signing in does not connect Google Drive or give MeeBI access to your Drive; that is a separate step (see above). This browser remembers who signed in until you sign out.',
+      ['MeeGroup account (website only)', [
+        'Signing in is optional: MeeBI works fully without an account. When you click Sign in, you sign in with Google to your MeeGroup account. It is one account for all MeeGroup apps: MeeBI, MeeForms, MeeSite, MeeCut, MeePDF, MeeBG and MeeDwell. It is run with Google Firebase Authentication, so you get the same user id in every app and sign in once in each app (a Google window opens in each).',
+        'Your MeeGroup account keeps only account details, in Firebase: your Google name, email and picture, and the profile details you choose to add (phone number, organisation and role). They are stored in one profile that every MeeGroup app reads, so a change you make in one app shows in the others. Workbooks, data, file names and questions you ask are never sent there. Your work stays on this device, or in your own Google Drive if you connect it.',
+        'If a MeeGroup account is banned for breaking the terms, it is blocked in every MeeGroup app and its profile can no longer be edited.',
+        'Delete MeeGroup account (on your MeeGroup profile page, after a fresh Google sign-in and typing your email) deletes the whole account in every MeeGroup app: the profile, your MeeForms records, and the sign-in itself. Files in your own Google Drive and on your device are not touched.',
+        'Signing in does not by itself give MeeBI access to your Drive. Right after you sign in, MeeBI may offer Google\'s consent screen for the same Drive permission described above. If you allow it, MeeGroup\'s server (run on MeeForms) keeps that permission for your account, encrypted, and hands MeeBI a fresh short-lived Drive token when you are signed in, so you are not asked to reconnect. Delete MeeGroup account revokes it. This browser remembers who signed in until you sign out.',
       ]],
       ['Usage analytics', [
         'The website (not the desktop app) uses Vercel Web Analytics and Speed Insights to count page views and measure loading speed. They record the page address, browser, device type, country and timing, without cookies. They never receive workbook content, file names, sheet or column names, or questions you ask. This is separate from online Ask and from Google Drive.',
@@ -761,6 +763,9 @@ export const LEGAL = {
       ]],
       ['Macros, code and connections', [
         'Workbooks can contain macros, Python, automations and web connections. MeeBI keeps them off in files from others until you choose to trust the file. Only trust files from sources you trust.',
+      ]],
+      ['MeeGroup account', [
+        'Signing in with a MeeGroup account is optional. The same account works in all MeeGroup apps, and its details are handled as the Privacy Policy describes. Keep your Google account secure: you are responsible for what is done while you are signed in. We may block an account that is used to break the law, harm others or attack the service, and a blocked account cannot be used in any MeeGroup app. You can delete your account at any time from your MeeGroup profile page.',
       ]],
       ['Open source and third parties', [
         'MeeBI uses open-source libraries under their own licences, and links to or connects with third-party services (such as Google, Vercel and databases you set up). We are not responsible for third-party services, which have their own terms.',

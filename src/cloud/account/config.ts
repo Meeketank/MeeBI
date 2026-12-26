@@ -37,3 +37,17 @@ export const meeSiteUrl = (e: Env = env()) => pick(e.VITE_MEESITE_URL, 'https://
 
 /** The Firestore collection that holds the shared profile, one document per user id (see MeeForms' firestore.rules). */
 export const PROFILE_COLLECTION = 'users';
+
+export interface MeeApp { id: string; name: string; url: string; blurb: string; soon?: boolean }
+/** Every MeeApp, shown in each app's Mee apps menu and footers. MeeCut keeps the meevi address until it has its own. */
+export function meeApps(e: Env = env()): MeeApp[] {
+  return [
+    { id: 'meebi', name: 'MeeBI', url: 'https://meebi.meeket.in', blurb: 'Analytics, spreadsheets and dashboards' },
+    { id: 'meeforms', name: 'MeeForms', url: meeFormsUrl(e), blurb: 'Forms, quizzes and surveys' },
+    { id: 'meesite', name: 'MeeSite', url: meeSiteUrl(e), blurb: 'Your website at name.meeket.in' },
+    { id: 'meecut', name: 'MeeCut', url: 'https://meevi.meeket.in', blurb: 'Video editor' },
+    { id: 'meepdf', name: 'MeePDF', url: 'https://meepdf.meeket.in', blurb: 'PDF tools' },
+    { id: 'meebg', name: 'MeeBG', url: 'https://meebg.meeket.in', blurb: 'Background remover' },
+    { id: 'meedwell', name: 'MeeDwell', url: 'https://meedwell.meeket.in', blurb: 'Coming soon', soon: true },
+  ];
+}

@@ -179,6 +179,14 @@ describe('MeeGroup ban', () => {
     expect(be.watching()).toBe(false);
   });
 
+  it('an edit made in another MeeApp shows at once', async () => {
+    const be = fakeBackend({ u1: { displayName: 'Asha' } });
+    const a = createAccount(() => be, fakeKeys(), fakeKeys());
+    await a.signIn();
+    be.pushProfile({ displayName: 'Asha K', phone: '+91 98765 43210', organization: 'Acme', jobTitle: 'Owner' });
+    expect(a.useAccount.getState().user).toMatchObject({ name: 'Asha K', phone: '+91 98765 43210', organization: 'Acme', jobTitle: 'Owner' });
+  });
+
   it('a Firebase user that was turned off counts as banned', async () => {
     const be = fakeBackend({ u1: { displayName: 'Asha' } });
     const a = createAccount(() => be, fakeKeys(), fakeKeys());

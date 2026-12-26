@@ -221,7 +221,13 @@ export function createAccount(backend: () => AccountBackend = firebaseBackend, k
   }
   function followProfile(uid: string) {
     unwatchProfile?.();
-    unwatchProfile = b().watchProfile?.(uid, p => { if (isBannedProfile(p) && get().user?.uid === uid) ban(); }) ?? null;
+    unwatchProfile = b().watchProfile?.(uid, p => {
+      const u = get().user;
+      if (!u || u.uid !== uid) return;
+      if (isBannedProfile(p)) { ban(); return; }
+      // a change made in another MeeApp shows here at once
+      if (p) { const m = mergeAccount(u, p); if (m.name !== u.name || m.phone !== u.phone || m.organization !== u.organization || m.jobTitle !== u.jobTitle) set({ user: m }); }
+    }) ?? null;
   }
 
   async function loadProfile(u: AuthUser): Promise<boolean> {
