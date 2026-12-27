@@ -1,4 +1,3 @@
-import lexiconRaw from './words/lexicon.json?raw';
 
 interface Lexicon {
   antonyms: Record<string, string[]>;
@@ -8,10 +7,16 @@ interface Lexicon {
 }
 
 // built on first use: parsing the 7 MB lexicon at start-up held the main thread before the first screen
+let lexiconRaw: string | undefined;
+let lexiconLoad: Promise<void> | undefined;
+/** Fetches the 7 MB lexicon (its own chunk) once. main.tsx calls it when the page is idle; Ask waits on it; word lookups before then find nothing. */
+export const loadLexicon = (): Promise<void> => (lexiconLoad ??= import('./words/lexicon.json?raw').then(m => { lexiconRaw = m.default as string; }, () => { lexiconLoad = undefined; }));
 let built: { antonyms: Map<string, string[]>; lemmas: Map<string, string>; inflections: Map<string, string[]>; synonyms: Map<string, string[]> } | undefined;
+const EMPTY = { antonyms: new Map<string, string[]>(), lemmas: new Map<string, string>(), inflections: new Map<string, string[]>(), synonyms: new Map<string, string[]>() };
 function maps() {
   if (built) return built;
-  const lexicon: Lexicon = typeof lexiconRaw === 'string' ? JSON.parse(lexiconRaw) : (lexiconRaw as unknown as Lexicon);
+  if (lexiconRaw === undefined) return EMPTY;
+  const lexicon: Lexicon = JSON.parse(lexiconRaw);
   const lower = (r: Record<string, string[]>) => new Map(Object.entries(r).map(([k, v]) => [k.toLowerCase(), v.map(w => w.toLowerCase())] as [string, string[]]));
   return (built = {
     antonyms: lower(lexicon.antonyms), inflections: lower(lexicon.inflections), synonyms: lower(lexicon.synonyms),

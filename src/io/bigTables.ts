@@ -3,6 +3,8 @@
 // joins to are copied into DuckDB once per data version. The grid pages
 // through a big table a window at a time.
 
+import { loadLexicon } from '../engine/dictionary';
+import { loadDictionary } from '../engine/english';
 import type { Model, Dataset } from '../engine/model';
 import { bigAnswers, type QueryInput, type QueryResult } from '../engine/query';
 import type { Table, FieldRef, AggregationDef, Raw } from '../engine/types';
@@ -183,6 +185,7 @@ export async function warmAggregations(t: Table, defs: AggregationDef[]): Promis
  * round already sees the whole table.
  */
 export async function withBigAnswers<T>(model: Model, run: () => T, rounds = 4, opts: { totals?: boolean } = {}): Promise<T> {
+  await Promise.all([loadLexicon(), loadDictionary()]); // every Ask goes through here: its word lookups need the lexicon
   const bigs = model.wb.tables.filter(t => t.big);
   const open = await Promise.all(bigs.map(t => readyBig(t).catch(() => false)));
   if (!open.some(Boolean)) return run();

@@ -12,6 +12,7 @@ import { useStore } from './store/store';
 import { useUi } from './store/ui';
 import { initPlatform } from './desktop';
 import { loadDictionary } from './engine/english';
+import { loadLexicon } from './engine/dictionary';
 import { installLongPress, isTouchDevice } from './ui/longPress';
 import { installCalmScroll } from './ui/touchPan';
 import { initAppearance } from './ui/shell/appearance';
@@ -58,7 +59,7 @@ window.addEventListener('error', e => report(e.message ?? ''));
 document.addEventListener('gesturestart', e => e.preventDefault());
 
 // the full English dictionary loads in the background once the first screen is up
-setTimeout(() => void loadDictionary(), 1500);
+setTimeout(() => { void loadDictionary(); void loadLexicon(); }, 1500);
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

@@ -9,6 +9,8 @@ export default defineConfig({
   base: './',
   plugins: [react(), pyodidePlugin(), ocrPlugin(), precachePlugin()],
   server: { host: '0.0.0.0', port: 5173, strictPort: false, open: false, cors: true },
+  // workers are classic scripts (no code-splitting): the lexicon's dynamic import is folded into each one
+  worker: { rollupOptions: { output: { inlineDynamicImports: true } } },
   build: {
     chunkSizeWarningLimit: 1200,
     rollupOptions: {
@@ -22,5 +24,5 @@ export default defineConfig({
       },
     },
   },
-  test: { environment: 'node' },
+  test: { environment: 'node', setupFiles: ['./vitest.setup.ts'] },
 } as never);

@@ -1,8 +1,6 @@
-import rawDict from './words/english.txt?raw';
-import topFreqData from './words/top_freq.json';
 import { lookupLemma, lookupInflections } from './dictionary';
 
-const WORD_FREQ: Record<string, number> = topFreqData as Record<string, number>;
+let WORD_FREQ: Record<string, number> = {};
 
 // Everyday English for questions about data. Before any question is read, it
 // is tidied the way a person would read it: short forms and chat spelling are
@@ -66,29 +64,33 @@ export const VOCAB: ReadonlySet<string> = new Set(VOCAB_TEXT.split(/\s+/).filter
 // About 105,000 English words: the SCOWL lists (British and American spellings;
 // see words/SCOWL-COPYRIGHT.txt) plus words learned from a training corpus by
 // scripts/train_language.js, which leaves out any word that looks like a typo of
-// a commoner one ("teh", "recieve"), so those still get put right. Loaded
-// synchronously so the dictionary is fully and immediately available offline.
+// a commoner one ("teh", "recieve"), so those still get put right. Fully offline.
 
-let DICT: ReadonlySet<string> = new Set(rawDict.split('\n').map(w => w.trim().toLowerCase()).filter(Boolean));
+let DICT: ReadonlySet<string> = new Set();
 const dictIndex = new Map<string, string[]>();
-for (const w of DICT) {
-  if (w.length < 3) continue;
-  const k1 = `${w[0]}:${w.length}`;
-  let l1 = dictIndex.get(k1);
-  if (!l1) { l1 = []; dictIndex.set(k1, l1); }
-  l1.push(w);
-  if (w.length >= 4) {
-    const k2 = `${w[1]}:${w.length}`;
-    let l2 = dictIndex.get(k2);
-    if (!l2) { l2 = []; dictIndex.set(k2, l2); }
-    // the first-letter list already holds it when the first two letters match
-    if (w[1] !== w[0]) l2.push(w);
-  }
-}
+let dictLoad: Promise<void> | undefined;
 
-/** Load the full English dictionary (offline, immediately available). */
+/** Fetches the 105,000-word dictionary and frequency ranks (their own chunk) once: main.tsx calls it when the page is idle, Ask waits on it, and until then only the built-in data words are known. */
 export function loadDictionary(): Promise<void> {
-  return Promise.resolve();
+  return (dictLoad ??= Promise.all([import('./words/english.txt?raw'), import('./words/top_freq.json')]).then(([raw, freq]) => {
+    const words = new Set(raw.default.split('\n').map(w => w.trim().toLowerCase()).filter(Boolean));
+    for (const w of words) {
+      if (w.length < 3) continue;
+      const k1 = `${w[0]}:${w.length}`;
+      let l1 = dictIndex.get(k1);
+      if (!l1) { l1 = []; dictIndex.set(k1, l1); }
+      l1.push(w);
+      if (w.length >= 4) {
+        const k2 = `${w[1]}:${w.length}`;
+        let l2 = dictIndex.get(k2);
+        if (!l2) { l2 = []; dictIndex.set(k2, l2); }
+        // the first-letter list already holds it when the first two letters match
+        if (w[1] !== w[0]) l2.push(w);
+      }
+    }
+    WORD_FREQ = freq.default as Record<string, number>;
+    DICT = words;
+  }, () => { dictLoad = undefined; }));
 }
 
 /** Is this a real English word (or one of MeeBI's data words)? */

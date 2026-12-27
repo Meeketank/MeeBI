@@ -20,6 +20,9 @@ import { normalizePlan, type BrainPlan, type BrainSchema, type SchemaColumn } fr
 import { toEntry, lookup, mergeEntries, validEntry, type Corpus, type LearnedEntry } from '../src/engine/brain/learn';
 import { verifyPlan } from '../src/engine/brain/verify';
 import { buildPlanPrompt, PLANNER_PERSONA } from '../src/engine/brain/prompt';
+import { loadLexicon } from '../src/engine/dictionary';
+import { loadDictionary } from '../src/engine/english';
+await Promise.all([loadLexicon(), loadDictionary()]); // word lookups need the lexicon (it loads as its own chunk)
 
 const CORPUS = resolve(__dirname, '../src/learning/ask-corpus.json');
 
