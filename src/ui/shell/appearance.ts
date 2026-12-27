@@ -25,7 +25,7 @@ export const DENSITIES: { id: Density; name: string; px: number }[] = [
 ];
 
 const KEY = 'meebi.appearance';
-const DEFAULTS: Appearance = { mode: 'light', accent: 'blue', density: 'comfortable' };
+const DEFAULTS: Appearance = { mode: 'system', accent: 'blue', density: 'comfortable' };
 
 /** What was saved, with anything unknown or damaged replaced by the default. */
 export function readAppearance(raw: string | null | undefined): Appearance {
@@ -46,6 +46,7 @@ function paint(a: Appearance) {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
   root.classList.toggle('dark', isDark(a));
+  root.style.colorScheme = isDark(a) ? 'dark' : 'light'; // dark scrollbars and form controls in dark mode
   if (a.accent === 'blue') root.removeAttribute('data-accent'); else root.setAttribute('data-accent', a.accent);
   const px = DENSITIES.find(d => d.id === a.density)?.px ?? 16;
   root.style.fontSize = px === 16 ? '' : `${px}px`;

@@ -116,8 +116,8 @@ describe('Meeket account', () => {
   });
 });
 
-describe('Deleting the MeeGroup account', () => {
-  it('needs the email typed out and a fresh Google sign-in, then deletes on the MeeGroup server and signs out', async () => {
+describe('Deleting the MeeBuilds account', () => {
+  it('needs the email typed out and a fresh Google sign-in, then deletes on the MeeBuilds server and signs out', async () => {
     const be = fakeBackend({ u1: { displayName: 'Asha Gupta' } });
     const keys = fakeKeys();
     const a = createAccount(() => be, keys);
@@ -139,15 +139,15 @@ describe('Deleting the MeeGroup account', () => {
     await expect(a.deleteAccount('asha@example.com')).rejects.toThrow(/nothing was deleted/);
     expect(cancel.deleted).toEqual([]);
     expect(a.useAccount.getState().status).toBe('signedIn');
-    const down = fakeBackend({}, { serverError: "Couldn't reach MeeGroup. Nothing was deleted." });
+    const down = fakeBackend({}, { serverError: "Couldn't reach MeeBuilds. Nothing was deleted." });
     const b = createAccount(() => down, fakeKeys());
     await b.signIn();
-    await expect(b.deleteAccount('asha@example.com')).rejects.toThrow(/reach MeeGroup/);
+    await expect(b.deleteAccount('asha@example.com')).rejects.toThrow(/reach MeeBuilds/);
     expect(b.useAccount.getState().status).toBe('signedIn');
   });
 });
 
-describe('MeeGroup ban', () => {
+describe('MeeBuilds ban', () => {
   it('reads a ban the way MeeSite writes it', () => {
     expect(isBannedProfile({ banned: true })).toBe(true);
     expect(isBannedProfile({ displayName: 'BANNED' })).toBe(true);
@@ -167,7 +167,7 @@ describe('MeeGroup ban', () => {
     expect(createAccount(() => fakeBackend(), fakeKeys(), tab).useAccount.getState().banned).toBe(true); // a reload in the same tab
   });
 
-  it('a ban made in another MeeApp while MeeBI is open takes effect at once', async () => {
+  it('a ban made in another MeeBuilds Application while MeeBI is open takes effect at once', async () => {
     const be = fakeBackend({ u1: { displayName: 'Asha' } });
     const a = createAccount(() => be, fakeKeys(), fakeKeys());
     await a.signIn();
@@ -177,6 +177,14 @@ describe('MeeGroup ban', () => {
     expect(a.useAccount.getState()).toMatchObject({ status: 'off', banned: true });
     expect(be.signOut).toHaveBeenCalled();
     expect(be.watching()).toBe(false);
+  });
+
+  it('an edit made in another MeeBuilds Application shows at once', async () => {
+    const be = fakeBackend({ u1: { displayName: 'Asha' } });
+    const a = createAccount(() => be, fakeKeys(), fakeKeys());
+    await a.signIn();
+    be.pushProfile({ displayName: 'Asha K', phone: '+91 98765 43210', organization: 'Acme', jobTitle: 'Owner' });
+    expect(a.useAccount.getState().user).toMatchObject({ name: 'Asha K', phone: '+91 98765 43210', organization: 'Acme', jobTitle: 'Owner' });
   });
 
   it('a Firebase user that was turned off counts as banned', async () => {

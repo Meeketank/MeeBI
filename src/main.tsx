@@ -1,3 +1,4 @@
+import './handoff';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
@@ -18,12 +19,15 @@ import { initAppearance } from './ui/shell/appearance';
 // test hook: lets automated browser checks inspect state (development builds only)
 if (import.meta.env.DEV) Object.assign(window, { __meebi: { store: useStore, ui: useUi } });
 
+// opened from MeeForms "Start a business": a blank sales book in the business colours
+void Promise.all([import('./engine/kit'), import('./engine/kitWorkbook')]).then(([k, w]) => { const kit = k.kitFromHash(location.hash); if (kit) { useStore.getState().openWorkbook(w.kitWorkbook(kit)); history.replaceState(null, '', location.pathname + location.search); } }).catch(() => { /* never blocks start-up */ });
+
 // light or dark, accent and density, painted before the first frame
 initAppearance();
 initPlatform();
 // a Google Drive invite link (?drive=<file id>) waits on the start screen until the person signs in
 void import('./store/drive').then(m => { m.readInviteFromUrl(); m.resumeDriveSession(); }).catch(() => { /* never blocks start-up */ });
-// the MeeGroup account (one sign-in for every MeeApp): picks up an earlier sign-in; loads nothing for someone who never signed in
+// the MeeBuilds account (one sign-in for every MeeBuilds Application): picks up an earlier sign-in; loads nothing for someone who never signed in
 void import('./cloud/account/account').then(m => m.account.start()).catch(() => { /* never blocks start-up */ });
 // plug-ins installed in this browser: their functions, models and visuals
 void import('./store/plugins').then(m => m.usePlugins.getState().boot()).catch(() => { /* a broken plug-in list never stops the app */ });

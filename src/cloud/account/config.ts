@@ -1,4 +1,4 @@
-// The MeeGroup account: one sign-in shared by every MeeApp (MeeBI, MeeForms...). All of them
+// The MeeBuilds account: one sign-in shared by every MeeBuilds Application (MeeBI, MeeForms...). All of them
 // use the same Firebase project, so a person has one account, one user id and one profile everywhere.
 // These values identify the Firebase project and are public by design; security comes from Firebase
 // checking the signed-in user (and the Firestore rules), not from hiding them. Override with VITE_FIREBASE_*.
@@ -32,8 +32,23 @@ export function readFirebaseConfig(e: Env = env()): FirebaseWebConfig {
 /** MeeForms, MeeBI's sister app in Meeket Tank. */
 export const meeFormsUrl = (e: Env = env()) => pick(e.VITE_MEEFORMS_URL, 'https://meeforms.meeket.in');
 
-/** MeeSite, the MeeGroup website builder: each person's site lives at name.meeket.in. */
+/** MeeSite, the MeeBuilds website builder: each person's site lives at name.meeket.in. */
 export const meeSiteUrl = (e: Env = env()) => pick(e.VITE_MEESITE_URL, 'https://meesite.meeket.in');
 
 /** The Firestore collection that holds the shared profile, one document per user id (see MeeForms' firestore.rules). */
 export const PROFILE_COLLECTION = 'users';
+
+export interface MeeApp { id: string; name: string; url: string; blurb: string; soon?: boolean }
+/** Every MeeBuilds Application, shown in each app's MeeBuilds Applications menu and footers. */
+export function meeApps(e: Env = env()): MeeApp[] {
+  return [
+    { id: 'meebi', name: 'MeeBI', url: 'https://meebi.meeket.in', blurb: 'Analytics, spreadsheets and dashboards' },
+    { id: 'meeforms', name: 'MeeForms', url: meeFormsUrl(e), blurb: 'Forms, quizzes and surveys' },
+    { id: 'meesite', name: 'MeeSite', url: meeSiteUrl(e), blurb: 'Your website at name.meeket.in' },
+    { id: 'meecut', name: 'MeeCut', url: 'https://meecut.meeket.in', blurb: 'Video editor' },
+    { id: 'meepdf', name: 'MeePDF', url: 'https://meepdf.meeket.in', blurb: 'PDF tools' },
+    { id: 'meebg', name: 'MeeBG', url: 'https://meebg.meeket.in', blurb: 'Background remover' },
+    { id: 'meedwell', name: 'MeeDwell', url: 'https://meedwell.meeket.in', blurb: 'Home design studio' },
+    { id: 'meepic', name: 'MeePic', url: 'https://meepic.meeket.in', blurb: 'Photo editor' },
+  ];
+}

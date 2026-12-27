@@ -136,7 +136,7 @@ export function createGoogleAuth(deps: AuthDeps = defaultDeps) {
 
   const settle = (fn: (w: NonNullable<typeof waiting>) => void) => { const w = waiting; waiting = null; if (w) fn(w); };
   const native = () => deps.native?.() ?? null;
-  /** On the web: fresh tokens from MeeGroup, which keeps the Drive consent given once at sign-in (see meegroupDrive.ts). */
+  /** On the web: fresh tokens from MeeBuilds, which keeps the Drive consent given once at sign-in (see meegroupDrive.ts). */
   let quiet: (() => Promise<TokenResponse | null>) | null = null;
 
   /** Keeps a token Google handed over (already checked for the Drive permission). */
@@ -201,10 +201,10 @@ export function createGoogleAuth(deps: AuthDeps = defaultDeps) {
     hasToken(): boolean { return !!token && token.expiresAt - EARLY_MS > deps.now(); },
     /** True where a run-out token can be renewed with no click at all (the desktop app). */
     canRenewQuietly(): boolean { return !!native() || !!quiet; },
-    /** Where the website gets a new token with no click (MeeGroup). */
+    /** Where the website gets a new token with no click (MeeBuilds). */
     setQuietSource(fn: (() => Promise<TokenResponse | null>) | null) { quiet = fn; },
     /**
-     * Renews the token with no window and no click (the desktop app's kept sign-in, or MeeGroup on the web). False when there is no kept
+     * Renews the token with no window and no click (the desktop app's kept sign-in, or MeeBuilds on the web). False when there is no kept
      * sign-in; throws when Google could not be reached.
      */
     async renew(): Promise<boolean> {
