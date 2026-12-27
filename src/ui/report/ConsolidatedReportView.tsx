@@ -194,8 +194,8 @@ export function ConsolidatedReportView() {
 
           {/* Document Title Editor */}
           <div className="flex items-center gap-1.5">
-            <span className="text-[11px] font-medium text-slate-500 shrink-0">Title:</span>
-            <TextInput
+            <span id="crv-title-l" className="text-[11px] font-medium text-slate-500 shrink-0">Title:</span>
+            <TextInput aria-labelledby="crv-title-l"
               value={docTitle}
               onChange={e => setDocTitle(e.target.value)}
               className="text-xs font-semibold text-[#203650] w-36 sm:w-56 h-7"
@@ -204,8 +204,8 @@ export function ConsolidatedReportView() {
 
           {/* Section Selector Dropdown (Replaces horizontal pills to save space & support mobile) */}
           <div className="flex items-center gap-1.5">
-            <span className="text-[11px] font-medium text-slate-500 shrink-0">Section:</span>
-            <Select
+            <span id="crv-section-l" className="text-[11px] font-medium text-slate-500 shrink-0">Section:</span>
+            <Select aria-labelledby="crv-section-l"
               value={activeSection}
               onChange={v => setActiveSection(v as DossierSection)}
               options={[
@@ -224,7 +224,7 @@ export function ConsolidatedReportView() {
 
         {/* Action Buttons */}
         <div className="flex flex-wrap items-center gap-2">
-          <Select
+          <Select aria-label="Page number style"
             value={pageNumberFormat}
             onChange={v => setPageNumberFormat(v as PageNumberFormat)}
             options={[
@@ -319,7 +319,7 @@ export function ConsolidatedReportView() {
       )}
 
       {/* Main Document Preview Container (Fully scrollable with authentic page paper look) */}
-      <div ref={scrollRef} className="flex-1 min-h-0 w-full overflow-y-auto overflow-x-auto p-3 sm:p-6 md:p-8 flex flex-col items-center">
+      <div ref={scrollRef} tabIndex={0} aria-label="Report preview" className="flex-1 min-h-0 w-full overflow-y-auto overflow-x-auto p-3 sm:p-6 md:p-8 flex flex-col items-center">
         {docLoading ? (
           <div className="w-full max-w-3xl flex flex-col items-center justify-center min-h-[460px] p-8 space-y-4 bg-white rounded-xl border border-slate-200 shadow-sm animate-pulse">
             <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-600 text-white shadow-xl shadow-blue-500/25">

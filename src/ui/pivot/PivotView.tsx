@@ -280,7 +280,7 @@ function PivotEditor({ pivot }: { pivot: PivotDef }) {
           <button type="button" className={cx('rounded p-1.5 text-slate-600 hover:bg-slate-100', !mobile && 'hidden')} aria-label="Pivot tables" onClick={() => useUi.getState().setPane('left')}><PanelLeft className="h-4 w-4" /></button>
           <EditableText value={pivot.name} onChange={v => upd({ name: v })} className="text-base font-semibold text-slate-900" inputClassName="text-base" />
           <span className="flex items-center gap-1 text-xs text-slate-500"><Table2 className="h-3.5 w-3.5" />
-            <select value={pivot.tableId} onChange={e => upd({ tableId: e.target.value })} className="rounded border border-transparent bg-transparent py-0.5 text-xs hover:border-slate-300">
+            <select aria-label="Source table" value={pivot.tableId} onChange={e => upd({ tableId: e.target.value })} className="rounded border border-transparent bg-transparent py-0.5 text-xs hover:border-slate-300">
               {tables.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
             </select>
           </span>
@@ -329,7 +329,7 @@ function PivotEditor({ pivot }: { pivot: PivotDef }) {
                     <tr key={i} className={cx(isGrand ? 'bg-blue-50 font-semibold' : isGroup ? 'bg-slate-50 font-semibold' : 'hover:bg-slate-50')}>
                       <td className={cx('sticky left-0 z-[1] whitespace-nowrap border-b border-r border-slate-300 px-3 py-1', isGrand ? 'bg-blue-50' : isGroup ? 'bg-slate-50' : 'bg-white')} style={{ paddingLeft: 26 + h.level * 18 }}>
                         {isGroup && (
-                          <button type="button" className="-ml-5 mr-1 inline-flex align-middle text-slate-500 hover:text-slate-900" onClick={() => setCollapsed(c => { const n = new Set(c); if (n.has(path)) n.delete(path); else n.add(path); return n; })}>
+                          <button type="button" aria-label={collapsed.has(path) ? 'Expand' : 'Collapse'} aria-expanded={!collapsed.has(path)} className="-ml-5 mr-1 inline-flex align-middle text-slate-500 hover:text-slate-900" onClick={() => setCollapsed(c => { const n = new Set(c); if (n.has(path)) n.delete(path); else n.add(path); return n; })}>
                             {collapsed.has(path) ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
                           </button>
                         )}

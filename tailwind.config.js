@@ -46,7 +46,8 @@ function neutralVars(dark) {
   const out = { '--surface': triplet(dark ? DARK.surface : '#ffffff') };
   for (const s of SHADES) {
     out[`--c-slate-${s}`] = triplet(dark ? DARK.fill[s] : colors.slate[s]);
-    out[`--t-slate-${s}`] = triplet(dark ? DARK.text[s] : colors.slate[s]);
+    // light mode: the two lightest text greys are darkened until small text passes WCAG AA (4.5:1) on white and slate-50/100 fills
+    out[`--t-slate-${s}`] = triplet(dark ? DARK.text[s] : s === 400 ? colors.slate[500] : s === 500 ? '#526071' : colors.slate[s]);
     out[`--b-slate-${s}`] = triplet(dark ? DARK.line[s] : colors.slate[s]);
   }
   return out;

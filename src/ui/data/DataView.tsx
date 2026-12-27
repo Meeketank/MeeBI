@@ -75,7 +75,7 @@ export function DataView() {
             {tables.map(t => (
               <button type="button" key={t.id} onClick={() => setSel(t.id)} className={cx('mb-1 flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm', t.id === table?.id ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-200/70')}>
                 <Table2 className="h-4 w-4 shrink-0" /><span className="flex-1 truncate">{t.name}</span>
-                <span className={cx('text-xs', t.id === table?.id ? 'text-blue-100' : 'text-slate-400')}>{t.big ? t.big.rows.toLocaleString() : (model.dataset(t.id)?.rowCount ?? Math.max(0, t.endRow - t.headerRow)).toLocaleString()}</span>
+                <span className={cx('text-xs', t.id === table?.id ? 'text-white' : 'text-slate-400')}>{t.big ? t.big.rows.toLocaleString() : (model.dataset(t.id)?.rowCount ?? Math.max(0, t.endRow - t.headerRow)).toLocaleString()}</span>
               </button>
             ))}
             <p className="mt-3 px-2 text-[11px] text-slate-500">Add more tables from the Sheets view with Ctrl+T.</p>
@@ -400,7 +400,7 @@ function TableDetails({ table }: { table: Table }) {
         <Btn size="sm" disabled={!!big} onClick={() => useUi.getState().open('powerQuery', { tableId: table.id })}><Wand2 className="h-3.5 w-3.5" />Transform</Btn>
         <Btn size="sm" disabled={!!big} onClick={() => useUi.getState().open('doctor')}><Stethoscope className="h-3.5 w-3.5" />Data Doctor</Btn>
         {!big && <RefreshButton tableId={table.id} />}
-        <Menu align="end" trigger={() => <Btn size="sm" variant="ghost"><MoreHorizontal className="h-4 w-4" /></Btn>} items={[
+        <Menu align="end" trigger={() => <Btn size="sm" variant="ghost" aria-label="More table actions"><MoreHorizontal className="h-4 w-4" /></Btn>} items={[
           { label: 'Remove blank rows', onClick: () => { if (big) { void removeRowsBig(table.id, 'dropBlankRows'); return; } const n = s().removeBlankRows(table.id); s().toast(n ? `Removed ${n} blank row${n > 1 ? 's' : ''}.` : 'No blank rows.', 'info'); } },
           { label: 'Remove duplicate rows', onClick: () => { if (big) { void removeRowsBig(table.id, 'dedupe'); return; } s().setActiveSheet(table.sheetId); const n = s().removeDuplicates({ r1: table.headerRow, c1: table.c1, r2: table.endRow, c2: table.c2 }, Array.from({ length: table.c2 - table.c1 + 1 }, (_, i) => table.c1 + i), true); s().setView('data'); s().toast(n ? `Removed ${n} duplicate row${n > 1 ? 's' : ''}.` : 'No duplicate rows.', 'info'); } },
           { label: 'Banded rows', checked: table.banded !== false, onClick: () => s().commit('Table style', wb => ({ ...wb, tables: wb.tables.map(t => (t.id === table.id ? { ...t, banded: t.banded === false } : t)) })) },
@@ -456,7 +456,7 @@ function TableDetails({ table }: { table: Table }) {
                 </td>
                 <td className="px-3 py-1.5">
                   {c.type === 'text' ? <span className="text-xs text-slate-400" title="Number formats only apply to numbers and dates">Text</span> : (
-                  <select className="max-w-[220px] rounded border border-slate-200 bg-white px-1 py-0.5 text-xs" title={c.fmt && c.fmt !== 'General' ? `Excel format code: ${c.fmt}` : undefined} value={COLUMN_FORMATS.find(f => (f.code === 'CUR' ? !!formatCurrencyCode(c.fmt) && !/;/.test(c.fmt ?? '') : f.code === c.fmt))?.code ?? ''} onChange={e => s().setColumnFormat(table.id, c.name, e.target.value === 'CUR' ? `"${currency}"#,##0.00` : e.target.value)}>
+                  <select aria-label={`Number format for ${c.name}`} className="max-w-[220px] rounded border border-slate-200 bg-white px-1 py-0.5 text-xs" title={c.fmt && c.fmt !== 'General' ? `Excel format code: ${c.fmt}` : undefined} value={COLUMN_FORMATS.find(f => (f.code === 'CUR' ? !!formatCurrencyCode(c.fmt) && !/;/.test(c.fmt ?? '') : f.code === c.fmt))?.code ?? ''} onChange={e => s().setColumnFormat(table.id, c.name, e.target.value === 'CUR' ? `"${currency}"#,##0.00` : e.target.value)}>
                     <option value="">{describeFormat(c.fmt)}</option>
                     {COLUMN_FORMATS.map(f => <option key={f.code} value={f.code}>{f.code === 'CUR' ? `${f.label} (${currencyByCode(formatCurrencyCode(c.fmt) ?? '')?.symbol.trim() ?? currency})` : f.label}</option>)}
                   </select>)}
@@ -771,7 +771,7 @@ function Measures() {
                     return (
                       <button type="button" key={m.id} onClick={() => setSelId(m.id)} title={daxEnglish(m.formula, { isMeasure: n => measures.some(x => x.name.toLowerCase() === n.toLowerCase()) }) ?? m.formula} className={cx('mb-0.5 flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm', m.id === selId ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-200/70')} style={f ? { paddingLeft: 20 } : undefined}>
                         <Calculator className="h-3.5 w-3.5 shrink-0" /><span className="flex-1 truncate">{m.name}</span>
-                        <span className={cx('text-xs tabular-nums', m.id === selId ? 'text-blue-100' : isError(v) ? 'text-red-600' : 'text-slate-500')}>{formatValue(v, m.format ?? '#,##0.##').text}</span>
+                        <span className={cx('text-xs tabular-nums', m.id === selId ? 'text-white' : isError(v) ? 'text-red-600' : 'text-slate-500')}>{formatValue(v, m.format ?? '#,##0.##').text}</span>
                       </button>
                     );
                   })}

@@ -51,7 +51,7 @@ export function TextArea(props: React.TextareaHTMLAttributes<HTMLTextAreaElement
 
 export function Select({ value, onChange, options, className, placeholder, ...rest }: { value: string; onChange: (v: string) => void; options: { value: string; label: string; disabled?: boolean }[]; className?: string; placeholder?: string } & Omit<React.SelectHTMLAttributes<HTMLSelectElement>, 'onChange' | 'value'>) {
   return (
-    <select value={value} onChange={e => onChange(e.target.value)} className={cx(inputCls, 'pr-7', className)} {...rest}>
+    <select aria-label={placeholder?.replace(/…$/, '')} value={value} onChange={e => onChange(e.target.value)} className={cx(inputCls, 'pr-7', className)} {...rest}>
       {placeholder !== undefined && <option value="">{placeholder}</option>}
       {options.map(o => <option key={o.value} value={o.value} disabled={o.disabled}>{o.label}</option>)}
     </select>

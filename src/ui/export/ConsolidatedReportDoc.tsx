@@ -207,7 +207,7 @@ export function renderConsolidatedHeader(docTitle: string) {
       </div>
       <div style={{
         fontSize: '11px',
-        color: '#64748b',
+        color: '#475569',
         fontFamily: 'Inter, Arial, sans-serif',
         minWidth: '85px',
         textAlign: 'right',

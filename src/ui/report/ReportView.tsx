@@ -487,7 +487,7 @@ function ReportViewBody() {
                 { label: 'Delete report', danger: true, onClick: async () => { if (await askConfirm(`Delete report "${report.name}"?`)) await s().deleteReport(report.id); } },
               ]} />
               <div className="mx-1 hidden h-5 w-px bg-slate-200 sm:block" />
-              <Menu align="start" trigger={() => <button type="button" className="flex shrink-0 items-center gap-1.5 rounded-md bg-blue-50 px-2 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-100"><Plus className="h-3.5 w-3.5" /><span className="hidden sm:inline">Add visual</span><ChevronDown className="h-3 w-3 opacity-70" /></button>} items={visualAddItems} />
+              <Menu align="start" trigger={() => <button type="button" aria-label="Add visual" className="flex shrink-0 items-center gap-1.5 rounded-md bg-blue-50 px-2 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-100"><Plus className="h-3.5 w-3.5" /><span className="hidden sm:inline">Add visual</span><ChevronDown className="h-3 w-3 opacity-70" /></button>} items={visualAddItems} />
               <button
                 type="button"
                 onClick={() => useUi.getState().open('derivedKpi')}
@@ -748,7 +748,7 @@ function ReportViewBody() {
             }}
             style={presenting ? { background: theme.card, borderColor: theme.border } : { background: '#f8fafc', borderColor: '#e2e8f0' }}>
             {shownPages.map(p => (
-              <button type="button" key={p.id} data-page-id={p.id} aria-selected={p.id === page.id || picked.includes(p.id)}
+              <button type="button" key={p.id} data-page-id={p.id} aria-pressed={p.id === page.id || picked.includes(p.id)}
                 onDragOver={e => { if (presenting || !e.dataTransfer.types.includes(VISUAL_MOVE_DND)) return; e.preventDefault(); e.dataTransfer.dropEffect = e.ctrlKey || e.altKey ? 'copy' : 'move'; if (dropTab !== p.id) setDropTab(p.id); }}
                 onDragLeave={() => setDropTab(t => (t === p.id ? null : t))}
                 onDrop={e => { const id = e.dataTransfer.getData(VISUAL_MOVE_DND); setDropTab(null); if (!id || presenting) return; e.preventDefault(); if (e.ctrlKey || e.altKey) s().copyVisualToPage(id, p.id); else if (p.id !== page.id) s().moveVisualToPage(id, p.id); }}

@@ -377,6 +377,7 @@ interface ChartProps {
 }
 
 function ChartVisual({ v, res, hl, lines, fmt, compact, cross, onCross, onPointMenu, onHoverPoint, scope, axis, mini, forPrint }: ChartProps) {
+  const chartLabel = `${v.title || VISUAL_LABEL[v.type]} chart`; // the canvas is role=img: a screen reader needs its name
   const model = useStore(s => s.model);
   const theme = useReportTheme();
   const { INK, MUTED, GRID } = chartColors(theme);
@@ -502,7 +503,7 @@ function ChartVisual({ v, res, hl, lines, fmt, compact, cross, onCross, onPointM
         meebiLabels: { enabled: !!v.format.showLabels, ink: INK, fmt: (n: number) => compact(n) },
       } as ChartOptions<'doughnut'>['plugins'],
     };
-    chart = <Doughnut ref={chartRef as never} data={d} options={opts} />;
+    chart = <Doughnut ref={chartRef as never} aria-label={chartLabel} data={d} options={opts} />;
   } else if (v.type === 'scatter') {
     // Size well: the bubble's area follows the value; Legend well: one colour per value of that field
     const sizeAt = v.size ? 2 : -1;
@@ -547,7 +548,7 @@ function ChartVisual({ v, res, hl, lines, fmt, compact, cross, onCross, onPointM
     const logTick = (val: string | number) => { const n = Number(val); if (!(n > 0)) return ''; const m = Math.round((n / 10 ** Math.floor(Math.log10(n))) * 100) / 100; return m === 1 || m === 2 || m === 5 ? compact(n) : ''; };
     for (const ax of [v.format.logX ? 'x' : '', v.format.logY ? 'y' : ''].filter(Boolean)) { const sc = sOpts.scales![ax] as { type?: string; ticks?: Record<string, unknown> }; sc.type = 'logarithmic'; sc.ticks = { ...sc.ticks, callback: logTick, autoSkip: false }; }
     (sOpts.plugins as Record<string, unknown>).meebiScatter = { symmetry: !!v.format.symmetry && !mini, labels: !!v.format.showLabels && !mini, ink: INK, above: theme.good, below: theme.bad, names: pts.map(p => p.label) };
-    chart = <Scatter ref={chartRef as never} data={d} options={sOpts} plugins={[SCATTER_PLUGIN as never]} />;
+    chart = <Scatter ref={chartRef as never} aria-label={chartLabel} data={d} options={sOpts} plugins={[SCATTER_PLUGIN as never]} />;
     if (cl) {
       const sizes = new Map<number, number>();
       cl.forEach(c => sizes.set(c, (sizes.get(c) ?? 0) + 1));
@@ -563,14 +564,14 @@ function ChartVisual({ v, res, hl, lines, fmt, compact, cross, onCross, onPointM
     });
     floats.push([0, run]); raw.push(run); colors.push(colorAt(0, palette));
     const d = { labels: [...labels, 'Total'], datasets: [{ label: model.fieldLabel(v.values[0]), data: floats, _labelValues: raw, backgroundColor: colors, borderRadius: 4, borderSkipped: false } as never] };
-    chart = <Bar ref={chartRef as never} data={d} options={baseOpts() as ChartOptions<'bar'>} />;
+    chart = <Bar ref={chartRef as never} aria-label={chartLabel} data={d} options={baseOpts() as ChartOptions<'bar'>} />;
   } else if (v.type === 'funnel') {
     const vals = categories.map(c => num(res.rows.find(r => r.keys[0]?.key === c.key)?.values[0] ?? null) ?? 0);
     const max = Math.max(...vals, 1);
     const d = { labels, datasets: [{ label: model.fieldLabel(v.values[0]), data: vals.map(x => [(max - x) / 2, (max + x) / 2]), _labelValues: vals, backgroundColor: vals.map((_, i) => dim(v.format.color ?? colorAt(0, palette), i)), borderRadius: 4, borderSkipped: false } as never] };
     const o = baseOpts() as ChartOptions<'bar'>;
     (o.scales!.x as { display?: boolean }).display = false;
-    chart = <Bar ref={chartRef as never} data={d} options={o} />;
+    chart = <Bar ref={chartRef as never} aria-label={chartLabel} data={d} options={o} />;
   } else {
     // bar / column / stacked / line / area / combo
     type DS = { label: string; data: (number | null)[]; _fmtIndex: number; _labelValues?: number[]; type?: 'bar' | 'line'; _color?: string };
@@ -649,7 +650,7 @@ function ChartVisual({ v, res, hl, lines, fmt, compact, cross, onCross, onPointM
     const d = { labels, datasets: styled } as unknown as ChartData<'bar'>;
     // a dataset that turns from bars to a line (a field moved between wells) needs a fresh chart
     const shape = styled.map(x => x.type).join() + (ownAxis ? '|y1' : '');
-    chart = isLine ? <Line key={shape} ref={chartRef as never} data={d as unknown as ChartData<'line'>} options={opts as ChartOptions<'line'>} /> : <Bar key={shape} ref={chartRef as never} data={d} options={opts as ChartOptions<'bar'>} />;
+    chart = isLine ? <Line key={shape} ref={chartRef as never} aria-label={chartLabel} data={d as unknown as ChartData<'line'>} options={opts as ChartOptions<'line'>} /> : <Bar key={shape} ref={chartRef as never} aria-label={chartLabel} data={d} options={opts as ChartOptions<'bar'>} />;
   }
   return (
     <div className="flex h-full flex-col">
