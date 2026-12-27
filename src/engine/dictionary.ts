@@ -7,66 +7,56 @@ interface Lexicon {
   synonyms: Record<string, string[]>;
 }
 
-const lexicon: Lexicon = typeof lexiconRaw === 'string' ? JSON.parse(lexiconRaw) : (lexiconRaw as unknown as Lexicon);
-
-const antonymsMap = new Map<string, string[]>();
-for (const [k, v] of Object.entries(lexicon.antonyms)) {
-  antonymsMap.set(k.toLowerCase(), v.map(w => w.toLowerCase()));
-}
-
-const lemmasMap = new Map<string, string>();
-for (const [k, v] of Object.entries(lexicon.lemmas)) {
-  lemmasMap.set(k.toLowerCase(), v.toLowerCase());
-}
-
-const inflectionsMap = new Map<string, string[]>();
-for (const [k, v] of Object.entries(lexicon.inflections)) {
-  inflectionsMap.set(k.toLowerCase(), v.map(w => w.toLowerCase()));
-}
-
-const synonymsMap = new Map<string, string[]>();
-for (const [k, v] of Object.entries(lexicon.synonyms)) {
-  synonymsMap.set(k.toLowerCase(), v.map(w => w.toLowerCase()));
+// built on first use: parsing the 7 MB lexicon at start-up held the main thread before the first screen
+let built: { antonyms: Map<string, string[]>; lemmas: Map<string, string>; inflections: Map<string, string[]>; synonyms: Map<string, string[]> } | undefined;
+function maps() {
+  if (built) return built;
+  const lexicon: Lexicon = typeof lexiconRaw === 'string' ? JSON.parse(lexiconRaw) : (lexiconRaw as unknown as Lexicon);
+  const lower = (r: Record<string, string[]>) => new Map(Object.entries(r).map(([k, v]) => [k.toLowerCase(), v.map(w => w.toLowerCase())] as [string, string[]]));
+  return (built = {
+    antonyms: lower(lexicon.antonyms), inflections: lower(lexicon.inflections), synonyms: lower(lexicon.synonyms),
+    lemmas: new Map(Object.entries(lexicon.lemmas).map(([k, v]) => [k.toLowerCase(), v.toLowerCase()] as [string, string])),
+  });
 }
 
 /** Base lemma of an inflected word (past tense, participle, progressive, plural). */
 export function lookupLemma(word: string): string | undefined {
   const low = word.toLowerCase().trim();
-  return lemmasMap.get(low);
+  return maps().lemmas.get(low);
 }
 
 /** All inflected forms (past, present, participle, plural) of a base lemma. */
 export function lookupInflections(word: string): string[] {
   const low = word.toLowerCase().trim();
-  const lemma = lemmasMap.get(low) ?? low;
-  const direct = inflectionsMap.get(lemma) ?? [];
+  const lemma = maps().lemmas.get(low) ?? low;
+  const direct = maps().inflections.get(lemma) ?? [];
   return [lemma, ...direct];
 }
 
 /** Negations, opposites, and antonyms of a word. */
 export function lookupAntonyms(word: string): string[] {
   const low = word.toLowerCase().trim();
-  const direct = antonymsMap.get(low) ?? [];
-  const lemma = lemmasMap.get(low);
-  const viaLemma = lemma ? antonymsMap.get(lemma) ?? [] : [];
+  const direct = maps().antonyms.get(low) ?? [];
+  const lemma = maps().lemmas.get(low);
+  const viaLemma = lemma ? maps().antonyms.get(lemma) ?? [] : [];
   return [...new Set([...direct, ...viaLemma])];
 }
 
 /** Synonyms of a word from the full English lexicon. */
 export function lookupSynonyms(word: string): string[] {
   const low = word.toLowerCase().trim();
-  const direct = synonymsMap.get(low) ?? [];
-  const lemma = lemmasMap.get(low);
-  const viaLemma = lemma ? synonymsMap.get(lemma) ?? [] : [];
+  const direct = maps().synonyms.get(low) ?? [];
+  const lemma = maps().lemmas.get(low);
+  const viaLemma = lemma ? maps().synonyms.get(lemma) ?? [] : [];
   return [...new Set([...direct, ...viaLemma])];
 }
 
 /** Returns all related forms: base lemma, tenses, inflections, and synonyms. */
 export function stemsAndForms(word: string): string[] {
   const low = word.toLowerCase().trim();
-  const lemma = lemmasMap.get(low) ?? low;
-  const infl = inflectionsMap.get(lemma) ?? [];
-  const directInfl = inflectionsMap.get(low) ?? [];
+  const lemma = maps().lemmas.get(low) ?? low;
+  const infl = maps().inflections.get(lemma) ?? [];
+  const directInfl = maps().inflections.get(low) ?? [];
   return [...new Set([low, lemma, ...infl, ...directInfl])];
 }
 
