@@ -26,6 +26,7 @@ import { driveAvailable } from '../cloud/google/config';
 import { isDesktop } from '../desktop';
 import type { Workbook } from '../engine/types';
 import { filePassword, rememberFilePassword } from '../security/fileKeys';
+import { openExternal } from '../security/links';
 
 export type DriveStatus = 'off' | 'connecting' | 'connected' | 'expired' | 'error';
 
@@ -494,7 +495,7 @@ async function keepTheirs(l: DriveLink, blob: Blob, revisionId: string | undefin
   const where = copy
     ? `Their version is saved in your Drive as "${copy.name}"${pinned ? ' and pinned in the file\'s version history' : ''}`
     : 'Their version is pinned in the file\'s version history on Drive (File > Version history in Drive)';
-  app().toast(`You and ${who} changed the same cells${list}. Your values are in the workbook. ${where}.`, 'info', copy?.webViewLink ? { label: 'Open their version', run: () => { window.open(copy.webViewLink, '_blank', 'noopener'); } } : undefined, 20_000);
+  app().toast(`You and ${who} changed the same cells${list}. Your values are in the workbook. ${where}.`, 'info', copy?.webViewLink ? { label: 'Open their version', run: () => { openExternal(copy.webViewLink); } } : undefined, 20_000);
   return true;
 }
 

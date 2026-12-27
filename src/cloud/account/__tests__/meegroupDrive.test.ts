@@ -44,4 +44,10 @@ describe('Drive kept linked by MeeBuilds', () => {
     expect(await linkMeeGroupDrive({ idToken: async () => 'id', fetch: async () => res(200, { token: 't' }), go, tab: memTab() })).toBe(false);
     expect(go).not.toHaveBeenCalled();
   });
+  it('refuses to leave for a non-https address from the server', async () => {
+    const go = vi.fn();
+    const fetch = (async (u: string) => (String(u).endsWith('drive-token') ? res(409, {}) : res(200, { url: 'javascript:alert(1)' }))) as unknown as typeof globalThis.fetch;
+    expect(await linkMeeGroupDrive({ idToken: async () => 'id', fetch, base: () => 'https://mf', here: () => 'https://x/', go, tab: memTab() })).toBe(false);
+    expect(go).not.toHaveBeenCalled();
+  });
 });

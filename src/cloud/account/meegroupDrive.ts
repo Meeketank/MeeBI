@@ -49,6 +49,7 @@ export async function linkMeeGroupDrive(d: MeeGroupDriveDeps & { go?: (url: stri
   const l = await post(d, 'drive-link', { idToken, ret }).catch(() => null);
   if (!l?.ok || !l.j.url) return false;
   try { tab.setItem(TRIED, '1'); } catch { return false; }
+  if (!/^https:\/\//i.test(l.j.url)) return false;   // only ever leave for an https address (never javascript: or data:)
   (d.go ?? (u => location.assign(u)))(l.j.url);
   return true;
 }

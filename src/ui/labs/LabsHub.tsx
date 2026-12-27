@@ -165,7 +165,7 @@ function ResultView({ mod, out, onClose }: { mod: LabModule; out: { result?: Lab
         <p className="text-sm font-semibold text-slate-900">{r.headline}</p>
         {r.notes.length > 0 && <ul className="mt-1 list-disc space-y-0.5 pl-5 text-xs text-slate-700">{r.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>}
       </div>
-      {r.svg && <div className="flex justify-center rounded-lg border border-slate-200 bg-white p-3"><div className="max-w-full overflow-auto [&>svg]:h-auto [&>svg]:max-w-full" role="img" aria-label={`${mod.name} picture`} dangerouslySetInnerHTML={{ __html: r.svg }} /></div>}
+      {r.svg && <div className="flex justify-center rounded-lg border border-slate-200 bg-white p-3">{/* an <img> never runs scripts, so SVG built from workbook text cannot inject markup */}<img className="h-auto max-w-full" alt={`${mod.name} picture`} src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(r.svg)}`} /></div>}
       {r.chart && <LabChartView chart={r.chart} />}
       {r.tables.map((t, i) => <ResultTable key={i} t={t} />)}
       <div className="flex flex-wrap gap-1.5">
