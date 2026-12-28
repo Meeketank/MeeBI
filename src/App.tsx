@@ -7,6 +7,7 @@ import { useStore } from './store/store';
 import { useUi } from './store/ui';
 import { TopBar } from './ui/shell/TopBar';
 import { NavRail, Toasts, DropZone, StartScreen } from './ui/shell/Shell';
+import { AppContextMenu } from './ui/shell/AppContextMenu';
 import { AccountWelcome } from './ui/account/AccountButton';
 import { MeeGroupPage } from './ui/account/MeeGroupPage';
 import { BannedWall } from './ui/account/BannedWall';
@@ -241,6 +242,7 @@ export default function App() {
     <DropZone>
       {started ? <Workspace /> : <StartScreen />}
       <Toasts />
+      <AppContextMenu />
       <AccountWelcome />
       <MeeGroupPage />
       <BannedWall />

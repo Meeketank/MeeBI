@@ -84,6 +84,19 @@ function ReportViewBody() {
   const [mode, setModeState] = useState<Mode>('edit');
   const presenting = mode !== 'edit';
   const [canvasZoom, setCanvasZoom] = useState(1);
+  // Ctrl+wheel and a trackpad pinch over the canvas zoom the canvas only. Native listener: React's onWheel is passive, so it could not stop the browser zooming the whole page too
+  const canvasBox = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = canvasBox.current;
+    if (!el) return;
+    const wheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      setCanvasZoom(z => Math.max(0.5, Math.min(2.0, Math.round((z + (e.deltaY < 0 ? 0.05 : -0.05)) * 100) / 100)));
+    };
+    el.addEventListener('wheel', wheel, { passive: false });
+    return () => el.removeEventListener('wheel', wheel);
+  });
   const [exporting, setExporting] = useState(false);
   const exportRef = useRef<HTMLDivElement>(null);
   // presentation and kiosk modes fill the screen; Esc (or leaving full screen) ends them
@@ -572,16 +585,7 @@ function ReportViewBody() {
 
           {/* canvas */}
           {viewUi.mobileEdit && !presenting && !mobile ? <MobileCanvas report={report} page={page} renderVisual={v => <VisualFrame v={v} page={page} report={report} selected={false} cross={cross} presenting drillFilters={drillHere?.filters} />} /> : (
-          <div className={cx('print-area rv-themed min-h-0 flex-1 overflow-auto', theme.dark && 'rv-dark')} style={themeStyle(theme)}
-            onWheel={e => {
-              if (e.ctrlKey || e.metaKey) {
-                e.preventDefault();
-                setCanvasZoom(z => {
-                  const step = e.deltaY < 0 ? 0.05 : -0.05;
-                  return Math.max(0.5, Math.min(2.0, Math.round((z + step) * 100) / 100));
-                });
-              }
-            }}
+          <div ref={canvasBox} className={cx('print-area rv-themed min-h-0 flex-1 overflow-auto', theme.dark && 'rv-dark')} style={themeStyle(theme)}
             onMouseDown={e => {
               if (e.target === e.currentTarget || (e.target as HTMLElement).classList.contains('react-grid-layout')) {
                 s().selectVisual(undefined);

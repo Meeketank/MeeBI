@@ -57,6 +57,8 @@ window.addEventListener('error', e => report(e.message ?? ''));
 // iPhone and iPad: a pinch never zooms the whole app (it slid the screen up and down); the sheet
 // zooms itself with two fingers and the report has its own fit and zoom buttons
 document.addEventListener('gesturestart', e => e.preventDefault());
+// Ctrl+wheel (also a trackpad pinch) never zooms the whole page: the sheet, the report and the model diagram zoom themselves; Ctrl and + / - still zoom the browser from the keyboard
+document.addEventListener('wheel', e => { if (e.ctrlKey) e.preventDefault(); }, { passive: false });
 
 // iPhone and iPad Safari zoom the page when a field under 16px is tapped: keep the zoom lock there only; everywhere else pinch zoom stays on (index.html has no inline script for this: the CSP allows exactly one)
 if (/iP(hone|ad|od)/.test(navigator.userAgent) || (/Mac/.test(navigator.platform) && navigator.maxTouchPoints > 1)) {

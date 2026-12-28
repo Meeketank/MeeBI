@@ -117,8 +117,8 @@ describe('a request that needs the planner, when the planner fails', () => {
 
   it('the helper is asked again once its rest is over', async () => {
     const b = browser(true, async () => jsonRes({ plan: null, reason: 'gemini', error: 'down' }));
-    const t0 = Date.now();
     await askPlanner('x y z', { tables: [] });
+    const t0 = Date.now(); // after the first call: the rest starts when it fails, so a slow machine must not put t0 before that
     expect(b.planCalls()).toBe(1);
     const clock = vi.spyOn(Date, 'now').mockReturnValue(t0 + PLANNER_REST_MS.down + 1);
     try { await askPlanner('x y z', { tables: [] }); } finally { clock.mockRestore(); }
