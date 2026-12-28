@@ -104,7 +104,7 @@ function Profile() {
       <section className={card} aria-labelledby="mg-details">
         <div className="mb-4 flex flex-wrap items-start justify-between gap-2">
           <div><h2 id="mg-details" className="text-base font-semibold text-slate-900">Your details</h2>
-            <p className="text-sm text-slate-600">The same in all seven MeeBuilds Applications: MeeBI, MeeForms, MeeSite, MeeCut, MeePDF, MeeBG and MeeDwell. Change them here or in any MeeBuilds Application.</p></div>
+            <p className="text-sm text-slate-600">The same in all eleven MeeBuilds Applications: MeeBI, MeeForms, MeeSite, MeeCut, MeePDF, MeeBG, MeeDwell, MeePic, MeeDoc, MeeSlide and MeeDraw. Change them here or in any MeeBuilds Application.</p></div>
           {a.profile === 'shared' && <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-emerald-700 ring-1 ring-emerald-200"><Check aria-hidden className="h-3 w-3" />Shared across MeeBuilds Applications</span>}
         </div>
         <ProfileFields form={form} />

@@ -90,7 +90,7 @@ export function MeeAppsMenu({ tone = 'light' }: { tone?: 'light' | 'dark' }) {
   const dark = tone === 'dark';
   return (
     <Menu align="end" trigger={() => (
-      <button type="button" aria-label="MeeBuilds Applications" title="MeeBuilds Applications: MeeBI, MeeForms, MeeSite, MeeCut, MeePDF, MeeBG, MeeDwell"
+      <button type="button" aria-label="MeeBuilds Applications" title="MeeBuilds Applications: MeeBI, MeeForms, MeeSite, MeeCut, MeePDF, MeeBG, MeeDwell, MeePic, MeeDoc, MeeSlide, MeeDraw"
         className={cx('inline-flex shrink-0 items-center justify-center rounded-full transition-colors focus:outline-none focus-visible:ring-2',
           dark ? 'h-9 w-9 border border-white/15 bg-white/10 text-white hover:bg-white/20 focus-visible:ring-cyan-300' : 'h-8 w-8 text-slate-600 hover:bg-slate-100 focus-visible:ring-blue-500 max-sm:hidden')}>
         <LayoutGrid aria-hidden className="h-4 w-4" />
