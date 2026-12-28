@@ -58,6 +58,12 @@ window.addEventListener('error', e => report(e.message ?? ''));
 // zooms itself with two fingers and the report has its own fit and zoom buttons
 document.addEventListener('gesturestart', e => e.preventDefault());
 
+// iPhone and iPad Safari zoom the page when a field under 16px is tapped: keep the zoom lock there only; everywhere else pinch zoom stays on (index.html has no inline script for this: the CSP allows exactly one)
+if (/iP(hone|ad|od)/.test(navigator.userAgent) || (/Mac/.test(navigator.platform) && navigator.maxTouchPoints > 1)) {
+  const vp = document.querySelector('meta[name=viewport]');
+  if (vp && !vp.getAttribute('content')?.includes('maximum-scale')) vp.setAttribute('content', `${vp.getAttribute('content')}, maximum-scale=1.0`);
+}
+
 // the full English dictionary loads in the background once the first screen is up
 setTimeout(() => { void loadDictionary(); void loadLexicon(); }, 1500);
 

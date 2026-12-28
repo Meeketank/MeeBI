@@ -99,7 +99,7 @@ export function TopBar() {
       <IconBtn label={canUndo ? `Undo ${undoLabel} (${formatCombo('Ctrl+Z')})` : 'Undo'} disabled={!canUndo} onClick={() => s().undo()}><Undo2 className="h-4 w-4" /></IconBtn>
       <IconBtn className="max-[439px]:hidden" label={canRedo ? `Redo ${redoLabel} (${formatCombo('Ctrl+Y')})` : 'Redo'} disabled={!canRedo} onClick={() => s().redo()}><Redo2 className="h-4 w-4" /></IconBtn>
       <div className="mx-1 hidden h-5 w-px bg-slate-200 sm:block" />
-      <EditableText value={name} onChange={v => s().setWorkbookName(v)} className="min-w-[3rem] max-[399px]:min-w-[1.25rem] lg:min-w-[8rem] shrink max-w-[40vw] truncate text-sm font-medium text-slate-800" inputClassName="text-sm w-64" />
+      <EditableText value={name} onChange={v => s().setWorkbookName(v)} className="min-w-[3rem] max-[399px]:min-w-[1.25rem] lg:min-w-[5rem] shrink max-w-[40vw] truncate text-sm font-medium text-slate-800" inputClassName="text-sm w-64" />
       <div className="flex-1" />
       <DriveStatusChip />
       {feedback && <FeedbackDialog onClose={() => setFeedback(false)} />}
@@ -124,7 +124,7 @@ export function TopBar() {
         { divider: true },
         { label: 'High contrast', icon: <Contrast className="h-4 w-4" />, shortcut: shortcutLabel('contrast'), checked: isHighContrast(), onClick: () => setHighContrast(!isHighContrast()) },
       ]} />
-      <AppearanceButton className="max-[479px]:hidden" />
+      <AppearanceButton className="max-[479px]:hidden" paletteClass="max-xl:hidden" />
       <AccountButton />
       <button type="button" onClick={() => useUi.getState().open('palette')} title={`Search anything, run any command, or ask about your data${palKeys ? ` (${palKeys})` : ''}`} aria-label="Search or ask" aria-keyshortcuts={ariaKeys('palette')}
         className="flex shrink-0 items-center gap-2 rounded-full border border-slate-200 bg-slate-50 p-1.5 max-[359px]:hidden text-xs text-slate-500 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 xl:min-w-[220px] xl:px-3 xl:py-1">
