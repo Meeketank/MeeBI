@@ -50,5 +50,8 @@ export function meeApps(e: Env = env()): MeeApp[] {
     { id: 'meebg', name: 'MeeBG', url: 'https://meebg.meeket.in', blurb: 'Background remover' },
     { id: 'meedwell', name: 'MeeDwell', url: 'https://meedwell.meeket.in', blurb: 'Home design studio' },
     { id: 'meepic', name: 'MeePic', url: 'https://meepic.meeket.in', blurb: 'Photo editor' },
+    { id: 'meedoc', name: 'MeeDoc', url: 'https://meedoc.meeket.in', blurb: 'Documents' },
+    { id: 'meeslide', name: 'MeeSlide', url: 'https://meeslide.meeket.in', blurb: 'Presentations' },
+    { id: 'meedraw', name: 'MeeDraw', url: 'https://meedraw.meeket.in', blurb: 'Diagrams and 3D' },
   ];
 }
